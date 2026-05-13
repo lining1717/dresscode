@@ -1,0 +1,13 @@
+# Supabase 密钥 — 不要提交到 Git
+Config.plist
+
+# Xcode
+*.xcuserdata
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# Swift Package Manager
+.build/
+
+# CocoaPods
+Pods/
