@@ -8,6 +8,7 @@ struct OutfitRecommendation: Identifiable, Codable {
     var occasion: String
     var reason: String
     var weather: WeatherInfo
+    var outfitImageURL: String?
     var isSelected: Bool = false
     var createdAt: Date = Date()
 }

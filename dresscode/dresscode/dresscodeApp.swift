@@ -12,6 +12,11 @@ struct dresscodeApp: App {
     @StateObject private var auth = AuthService.shared
     @StateObject private var store = AppDataStore.shared
 
+    init() {
+        // 清除 AsyncImage 缓存，确保加载最新图片（解决旧占位图缓存问题）
+        URLCache.shared.removeAllCachedResponses()
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -23,6 +28,7 @@ struct dresscodeApp: App {
             }
             .onChange(of: auth.isLoggedIn) { _, loggedIn in
                 if loggedIn {
+                    URLCache.shared.removeAllCachedResponses()
                     Task {
                         await store.loadData()
                     }

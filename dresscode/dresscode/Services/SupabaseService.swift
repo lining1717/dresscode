@@ -64,6 +64,14 @@ final class SupabaseService {
             .execute()
     }
 
+    func updateClothingImageURL(id: UUID, imageUrl: String) async throws {
+        try await supabase
+            .from("clothing_items")
+            .update(UpdateClothingImageURL(imageUrl: imageUrl))
+            .eq("id", value: id)
+            .execute()
+    }
+
     func deleteClothingItem(id: UUID) async throws {
         try await supabase
             .from("clothing_items")

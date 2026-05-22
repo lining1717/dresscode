@@ -221,3 +221,11 @@ struct UpdateClothingWear: Encodable {
         case updatedAt = "updated_at"
     }
 }
+
+struct UpdateClothingImageURL: Encodable {
+    let imageUrl: String
+
+    enum CodingKeys: String, CodingKey {
+        case imageUrl = "image_url"
+    }
+}

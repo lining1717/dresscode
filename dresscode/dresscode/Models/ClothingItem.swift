@@ -14,7 +14,7 @@ struct ClothingItem: Identifiable, Codable {
     var seasons: [Season]
     var occasions: [Occasion]
     var brand: String?
-    var customTags: [String]
+    var customTags: [String] = []
     var purchaseDate: Date?
     var wearCount: Int = 0
     var lastWornDate: Date?

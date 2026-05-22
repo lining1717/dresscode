@@ -162,10 +162,29 @@ struct WardrobeView: View {
             Text("衣柜还是空的")
                 .font(.title3)
                 .foregroundStyle(.secondary)
-            Button("添加第一件衣物") {
-                showAddSheet = true
+            HStack(spacing: 12) {
+                Button("添加第一件衣物") {
+                    showAddSheet = true
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    Task {
+                        let count = await store.importSeedData()
+                        if count > 0 {
+                            // 导入成功，列表自动刷新
+                        }
+                    }
+                } label: {
+                    if store.isLoading {
+                        ProgressView()
+                            .scaleEffect(0.8)
+                    }
+                    Text("导入案例衣柜")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isLoading)
             }
-            .buttonStyle(.bordered)
         }
         .frame(maxHeight: .infinity)
     }
@@ -225,18 +244,47 @@ struct FilterChip: View {
 
 struct ClothingCell: View {
     let item: ClothingItem
+    // 每次启动/刷新后会变化，用于跳过 AsyncImage 缓存
+    private static let cacheBuster = UUID().uuidString
+
+    private var displayURL: URL? {
+        guard let raw = URL(string: item.imageURL), !item.imageURL.isEmpty else { return nil }
+        var comps = URLComponents(url: raw, resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "_cb", value: Self.cacheBuster)]
+        return comps?.url
+    }
+
+    private var colorPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(clothingColor(item.primaryColor))
+            .aspectRatio(3/4, contentMode: .fit)
+            .overlay {
+                Image(systemName: item.category.icon)
+                    .font(.largeTitle)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+    }
 
     var body: some View {
         VStack(spacing: 6) {
-            // Placeholder image
-            RoundedRectangle(cornerRadius: 12)
-                .fill(clothingColor(item.primaryColor))
-                .aspectRatio(3/4, contentMode: .fit)
-                .overlay {
-                    Image(systemName: item.category.icon)
-                        .font(.largeTitle)
-                        .foregroundStyle(.white.opacity(0.7))
+            // 真实图片 或 色块占位
+            if let url = displayURL {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .aspectRatio(3/4, contentMode: .fill)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    case .failure, .empty:
+                        colorPlaceholder
+                    @unknown default:
+                        colorPlaceholder
+                    }
                 }
+            } else {
+                colorPlaceholder
+            }
 
             VStack(spacing: 2) {
                 Text(item.displayName)

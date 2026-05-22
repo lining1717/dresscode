@@ -21,6 +21,7 @@ final class AppDataStore: ObservableObject {
         condition: .partlyCloudy, humidity: 55, city: "上海"
     )
     @Published var isLoading: Bool = false
+    @Published var isGeneratingAI: Bool = false
     @Published var errorMessage: String?
 
     /// 分类缓存（从 Supabase 加载）
@@ -316,5 +317,154 @@ final class AppDataStore: ObservableObject {
         Task {
             await loadData()
         }
+    }
+
+    // MARK: - Seed Data Import
+
+    /// 导入精选案例衣柜，返回成功导入的数量
+    /// - 如果物品已存在（相同品类+子类），则跳过插入并更新本地 imageURL
+    /// - 只插入不存在的物品
+    func importSeedData() async -> Int {
+        guard let userId = AuthService.shared.currentUserId else {
+            errorMessage = "请先登录"
+            return 0
+        }
+
+        let seedItems = SeedData.seedItems(for: userId.uuidString)
+        isLoading = true
+        errorMessage = nil
+        var importedCount = 0
+
+        // 确保数据已加载
+        if wardrobeItems.isEmpty {
+            await loadItems()
+        }
+
+        for seedItem in seedItems {
+            // 检查是否已存在（通过品类+子类匹配）
+            let existing = wardrobeItems.first {
+                $0.category == seedItem.category && $0.subCategory == seedItem.subCategory
+            }
+
+            if let index = wardrobeItems.firstIndex(where: { $0.id == existing?.id }) {
+                // 已存在 → 更新 imageURL（如果当前为空或与种子不同）
+                if wardrobeItems[index].imageURL.isEmpty || wardrobeItems[index].imageURL != seedItem.imageURL {
+                    wardrobeItems[index].imageURL = seedItem.imageURL
+                    // 同时更新 Supabase 中的 image_url
+                    let itemId = wardrobeItems[index].id
+                    Task {
+                        do {
+                            try await service.updateClothingImageURL(id: itemId, imageUrl: seedItem.imageURL)
+                        } catch {
+                            print("更新图片URL失败 \(seedItem.displayName): \(error.localizedDescription)")
+                        }
+                    }
+                }
+                continue
+            }
+
+            let insert = InsertClothingItem(
+                userId: userId,
+                categoryId: nil,
+                subCategoryId: nil,
+                imageUrl: seedItem.imageURL.isEmpty ? nil : seedItem.imageURL,
+                colors: seedItem.colors,
+                material: seedItem.material,
+                styleTags: seedItem.styleTags,
+                seasons: seedItem.seasons.map(\.rawValue),
+                occasions: seedItem.occasions.map(\.rawValue),
+                brand: seedItem.brand
+            )
+            do {
+                let remote = try await service.addClothingItem(insert)
+                let catName = categories.first { $0.id == remote.categoryId }?.name ?? seedItem.category.rawValue
+                let subName = seedItem.subCategory
+                var local = remote.toLocal(categoryName: catName, subCategoryName: subName)
+                // 用种子数据覆盖本地属性
+                local.category = seedItem.category
+                local.subCategory = seedItem.subCategory
+                local.imageURL = seedItem.imageURL
+                wardrobeItems.append(local)
+                importedCount += 1
+            } catch {
+                // 单件失败不影响整体
+                print("导入失败 \(seedItem.displayName): \(error.localizedDescription)")
+            }
+        }
+
+        isLoading = false
+        return importedCount
+    }
+
+    // MARK: - AI Recommendations
+
+    /// 调用 AI 生成穿搭推荐
+    func generateAIRecommendations(for occasion: Occasion? = nil) async {
+        guard let userId = AuthService.shared.currentUserId else {
+            errorMessage = "请先登录"
+            return
+        }
+        guard wardrobeItems.count >= 3 else {
+            recommendations = []
+            return
+        }
+
+        let selectedOccasion = occasion ?? .commute
+        isGeneratingAI = true
+        errorMessage = nil
+
+        do {
+            let items = try await AIRecommendService.shared.generateRecommendations(
+                userId: userId.uuidString,
+                occasion: selectedOccasion.rawValue,
+                weather: currentWeather.conditionText,
+                temperature: currentWeather.temperature,
+                humidity: currentWeather.humidity,
+                city: currentWeather.city,
+                count: 3
+            )
+
+            // 转换为 OutfitRecommendation
+            let newRecommendations: [OutfitRecommendation] = items.compactMap { aiItem in
+                let uuids = aiItem.itemIDs.compactMap { UUID(uuidString: $0) }
+                guard !uuids.isEmpty else { return nil }
+                return OutfitRecommendation(
+                    userId: userId.uuidString,
+                    date: Date(),
+                    itemIDs: uuids,
+                    occasion: selectedOccasion.rawValue,
+                    reason: aiItem.reason,
+                    weather: currentWeather,
+                    outfitImageURL: aiItem.imageUrl
+                )
+            }
+
+            if newRecommendations.isEmpty {
+                recommendations = OutfitRecommendation.mockRecommendations
+            } else {
+                recommendations = newRecommendations
+
+                // 异步为每套搭配生成效果图（不阻塞 UI）
+                Task {
+                    let topItems = activeItems
+                    for i in recommendations.indices {
+                        let rec = recommendations[i]
+                        let matchedItems = topItems.filter { rec.itemIDs.contains($0.id) }
+                        if let imageUrl = await AIRecommendService.shared.generateOutfitImage(
+                            items: matchedItems,
+                            occasion: selectedOccasion.rawValue
+                        ) {
+                            recommendations[i].outfitImageURL = imageUrl
+                        }
+                    }
+                }
+            }
+        } catch {
+            errorMessage = "AI推荐失败：\(error.localizedDescription)"
+            // fallback 到 mock 推荐
+            recommendations = OutfitRecommendation.mockRecommendations
+        }
+
+        isGeneratingAI = false
     }
 }
